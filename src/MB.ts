@@ -91,7 +91,16 @@ export default class MB {
      * HTTP client for making requests to MB Bank's API.
      * @type {Client}
      */
-    public client = new Client("https://online.mbbank.com.vn");
+    /**
+     * MB Bank's edge sometimes completes the TLS handshake and then never
+     * sends the HTTP body. Without these limits `login()` waits forever.
+     * 15 seconds is long enough for a real captcha and short enough to fail.
+     */
+    public client = new Client("https://online.mbbank.com.vn", {
+        connectTimeout: 15_000,
+        headersTimeout: 15_000,
+        bodyTimeout: 15_000,
+    });
 
     /**
      * WASM binary data downloaded from MB Bank.
@@ -275,7 +284,7 @@ export default class MB {
      * }
      * ```
      */
-    public async login(): Promise<LoginResponseData> {
+    public async login(attempt = 0): Promise<LoginResponseData> {
         // Request ID/Ref ID for MB
         const rId = getTimeNow();
 
@@ -344,8 +353,12 @@ export default class MB {
             return loginRes;
         }
         else if (loginRes.result.responseCode === "GW283") {
-            // Again...
-            return this.login();
+            // A wrong captcha is worth one more try. Retrying without a limit
+            // loops forever when the captcha service keeps failing.
+            if (attempt >= 1) {
+                throw new Error("Login failed: captcha was not accepted after 2 attempts");
+            }
+            return this.login(attempt + 1);
         }
         else {
             const e = new Error("Login failed: (" + loginRes.result.responseCode + "): " + loginRes.result.message) as any;
